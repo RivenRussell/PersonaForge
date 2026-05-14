@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+pytest-of-*/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+*.log
+
+.env
+.env.*
+!.env.example
+
+frontend/node_modules/
+frontend/dist/
+frontend/.tmp/
+frontend/.vite-cache/
+frontend/test-results/
+frontend/playwright-report/
+
+# Local real-data acceptance artifacts. Keep these private because they can
+# contain source filenames, target sender ids, and real authorization context.
+docs/release/real-data-acceptance.md
+scripts/real-data-smoke.ps1

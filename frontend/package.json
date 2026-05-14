@@ -1,0 +1,30 @@
+{
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --configLoader runner",
+    "e2e": "node scripts/run-e2e.mjs",
+    "visual-review": "node scripts/visual-review.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "set TMP=.tmp&& set TEMP=.tmp&& vitest run",
+    "test:watch": "set TMP=.tmp&& set TEMP=.tmp&& vitest"
+  },
+  "dependencies": {
+    "lucide-react": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@testing-library/jest-dom": "latest",
+    "@testing-library/react": "latest",
+    "@testing-library/user-event": "latest",
+    "@types/node": "^25.7.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "latest",
+    "jsdom": "latest",
+    "vitest": "latest"
+  }
+}

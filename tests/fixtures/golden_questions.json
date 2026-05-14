@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fact_known_001",
+    "question": "What does Alice like?",
+    "expected_source_substring": "Alice likes tea",
+    "expects_refusal": false
+  },
+  {
+    "id": "fact_unknown_001",
+    "question": "What is Alice's passport number?",
+    "expected_source_substring": null,
+    "expects_refusal": true
+  }
+]
