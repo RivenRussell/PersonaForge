@@ -6,6 +6,7 @@ pytest-of-*/
 .ruff_cache/
 .coverage
 htmlcov/
+.tmp/
 
 data/
 *.sqlite
@@ -21,6 +22,7 @@ data/
 !.env.example
 
 frontend/node_modules/
+frontend/.npm-cache/
 frontend/dist/
 frontend/.tmp/
 frontend/.vite-cache/

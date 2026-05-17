@@ -6,7 +6,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from personaforge.api.chat import router as chat_router
+from personaforge.api.imports import job_router as import_jobs_router
 from personaforge.api.imports import router as imports_router
+from personaforge.api.knowledge import router as knowledge_router
 from personaforge.api.personas import router as personas_router
 from personaforge.api.providers import router as providers_router
 from personaforge.api.retrieval import router as retrieval_router
@@ -49,7 +51,9 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": safe_errors})
 
     app.include_router(chat_router)
+    app.include_router(import_jobs_router)
     app.include_router(imports_router)
+    app.include_router(knowledge_router)
     app.include_router(personas_router)
     app.include_router(providers_router)
     app.include_router(retrieval_router)

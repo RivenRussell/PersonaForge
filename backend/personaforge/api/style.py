@@ -13,18 +13,20 @@ router = APIRouter(prefix="/api/style", tags=["style"])
 
 @router.post("/rebuild")
 def rebuild_style_route(
+    persona_id: str | None = None,
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> StyleProfileResult:
-    persona_id = _get_single_persona_id(connection)
-    result = rebuild_style_profile(connection, persona_id=persona_id)
-    return _with_examples(connection, persona_id, result)
+    resolved_persona_id = _get_single_persona_id(connection, persona_id)
+    result = rebuild_style_profile(connection, persona_id=resolved_persona_id)
+    return _with_examples(connection, resolved_persona_id, result)
 
 
 @router.get("/profile")
 def get_style_profile_route(
+    persona_id: str | None = None,
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> StyleProfileResult:
-    persona_id = _get_single_persona_id(connection)
+    resolved_persona_id = _get_single_persona_id(connection, persona_id)
     row = connection.execute(
         """
         select profile_json
@@ -33,13 +35,13 @@ def get_style_profile_route(
         order by created_at desc
         limit 1
         """,
-        (persona_id,),
+        (resolved_persona_id,),
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Style profile has not been built.")
     return _with_examples(
         connection,
-        persona_id,
+        resolved_persona_id,
         StyleProfileResult.model_validate(json.loads(row["profile_json"])),
     )
 
@@ -69,11 +71,21 @@ def _with_examples(
     return result.model_copy(update={"examples": examples})
 
 
-def _get_single_persona_id(connection: sqlite3.Connection) -> str:
-    row = connection.execute("select id from persona order by created_at limit 1").fetchone()
-    if row is None:
+def _get_single_persona_id(connection: sqlite3.Connection, persona_id: str | None) -> str:
+    if persona_id is not None:
+        row = connection.execute("select id from persona where id = ?", (persona_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Persona not found.")
+        return str(row["id"])
+
+    rows = connection.execute(
+        "select id from persona order by created_at, id limit 2"
+    ).fetchall()
+    if not rows:
         raise HTTPException(
             status_code=409,
             detail="Import chat data and select a target persona before rebuilding style.",
         )
-    return str(row["id"])
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="存在多个人物画像，请提供 persona_id。")
+    return str(rows[0]["id"])

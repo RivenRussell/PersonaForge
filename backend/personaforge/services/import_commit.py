@@ -27,6 +27,11 @@ class ImportCommitResult(BaseModel):
     inserted_messages: int
     skipped_duplicates: int
     status: Literal["completed", "failed"]
+    style_status: str | None = None
+    style_examples_created: int = 0
+    retrieval_indexed_count: int | None = None
+    retrieval_embedding_model: str | None = None
+    post_commit_warning: str | None = None
 
 
 def commit_import(

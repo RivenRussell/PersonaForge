@@ -13,14 +13,19 @@ from personaforge.services.chat import (
     ChatProvider,
     ChatProviderError,
     OpenAICompatibleChatProvider,
+    assemble_chat_context,
     get_chat_http_client,
     get_chat_provider,
 )
-from personaforge.services.embeddings import EmbeddingProviderError, OpenAICompatibleEmbeddingProvider
+from personaforge.services.embeddings import OpenAICompatibleEmbeddingProvider
+from personaforge.services.hybrid_enhancement import HybridEnhancer, run_hybrid_generation
 from personaforge.services.retrieval import (
     EmbeddingProvider,
     HashingEmbeddingProvider,
-    retrieve_context,
+    KnowledgeContext,
+    retrieve_knowledge_context,
+    retrieve_style_examples_for_chat,
+    retrieve_vector_chat_context,
 )
 
 
@@ -37,18 +42,18 @@ def create_chat_session(
     request: ChatSessionCreate,
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> ChatSessionResponse:
-    persona_id = _get_optional_persona_id(connection)
+    persona_id = _get_optional_persona_id(connection, request.persona_id)
     session_id = f"chat_session_{uuid4().hex}"
     now = datetime.now(tz=UTC).isoformat()
     connection.execute(
         """
-        insert into chat_session(id, persona_id, provider_id, title, created_at, updated_at)
-        values(?, ?, null, ?, ?, ?)
+        insert into chat_session(id, persona_id, provider_id, title, knowledge_scope, created_at, updated_at)
+        values(?, ?, null, ?, ?, ?, ?)
         """,
-        (session_id, persona_id, request.title, now, now),
+        (session_id, persona_id, request.title, request.knowledge_scope, now, now),
     )
     connection.commit()
-    return ChatSessionResponse(session_id=session_id)
+    return ChatSessionResponse(session_id=session_id, knowledge_scope=request.knowledge_scope)
 
 
 @router.post("/sessions/{session_id}/messages")
@@ -60,7 +65,7 @@ def send_chat_message(
     chat_http_client: httpx.Client | None = Depends(get_chat_http_client),
 ) -> ChatAnswer:
     session = connection.execute(
-        "select id, persona_id from chat_session where id = ?",
+        "select id, persona_id, knowledge_scope from chat_session where id = ?",
         (session_id,),
     ).fetchone()
     if session is None:
@@ -93,31 +98,54 @@ def send_chat_message(
         if request.history_limit is None
         else request.history_limit
     )
+    chat_context = _chat_context(
+        connection,
+        str(persona_id),
+        query=request.content,
+        knowledge_scope=request.knowledge_scope or str(session["knowledge_scope"]),
+        limit=retrieval_limit,
+        embedding_provider=_get_embedding_provider(active_provider),
+    )
+    citations = chat_context.citations
+    style_examples = retrieve_style_examples_for_chat(
+        connection,
+        persona_id=str(persona_id),
+        query=request.content,
+        limit=8,
+    )
+    assembled_context = assemble_chat_context(
+        persona_name=_persona_display_name(connection, persona_id),
+        user_message=request.content,
+        wiki_claims=citations,
+        style_examples=style_examples,
+        recent_messages=_recent_history(connection, session_id, limit=history_limit),
+        context_mode=request.context_mode,
+    )
+    provider_messages = assembled_context.messages
     try:
-        citations = _chat_citations(
-            connection,
-            persona_id,
-            query=request.content,
-            embedding_provider=_get_embedding_provider(active_provider),
-            limit=retrieval_limit,
-        )
-    except EmbeddingProviderError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    provider_messages = [
-        {
-            "role": "system",
-            "content": _system_prompt(connection, persona_id, citations, context_mode=request.context_mode),
-        },
-        *_recent_history(connection, session_id, limit=history_limit),
-        {"role": "user", "content": request.content},
-    ]
-    try:
-        provider_response = provider.chat(provider_messages)
+        if Settings().hybrid_enhancement_enabled:
+            provider_response = run_hybrid_generation(
+                enhancer=HybridEnhancer(enabled=True),
+                provider=provider,
+                user_message=request.content,
+                retrieved_candidates=[
+                    {"text": str(citation.get("quote", "")), "score": 1.0}
+                    for citation in citations
+                ],
+                style_examples=style_examples,
+                base_messages=provider_messages[:-1],
+            )
+            answer = provider_response.answer
+            metadata = dict(provider_response.metadata)
+        else:
+            raw_provider_response = provider.chat(provider_messages)
+            answer = str(raw_provider_response.get("answer", ""))
+            metadata = dict(raw_provider_response.get("metadata", {}))
     except ChatProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    answer = str(provider_response.get("answer", ""))
-    metadata = dict(provider_response.get("metadata", {}))
     metadata.setdefault("provider_type", provider.provider_type)
+    metadata.update(_retrieval_metadata(chat_context))
+    metadata["style_examples_used"] = len(style_examples)
 
     now = datetime.now(tz=UTC).isoformat()
     connection.execute(
@@ -149,9 +177,24 @@ def send_chat_message(
     return ChatAnswer(answer=answer, citations=citations, model_metadata=metadata)
 
 
-def _get_optional_persona_id(connection: sqlite3.Connection) -> str | None:
-    row = connection.execute("select id from persona order by created_at limit 1").fetchone()
-    return None if row is None else str(row["id"])
+def _get_optional_persona_id(
+    connection: sqlite3.Connection,
+    persona_id: str | None,
+) -> str | None:
+    if persona_id is not None:
+        row = connection.execute("select id from persona where id = ?", (persona_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Persona not found.")
+        return str(row["id"])
+
+    rows = connection.execute(
+        "select id from persona order by created_at, id limit 2"
+    ).fetchall()
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="存在多个人物画像，请提供 persona_id。")
+    return str(rows[0]["id"])
 
 
 def _get_active_provider(connection: sqlite3.Connection) -> sqlite3.Row | None:
@@ -175,36 +218,76 @@ def _get_active_provider(connection: sqlite3.Connection) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _chat_citations(
+def _chat_context(
     connection: sqlite3.Connection,
-    persona_id: str | None,
+    persona_id: str,
     *,
     query: str,
-    embedding_provider: EmbeddingProvider | None,
+    knowledge_scope: str,
     limit: int,
-) -> list[dict]:
-    if persona_id is None or embedding_provider is None:
-        return []
-    retrieval = retrieve_context(
-        connection,
-        persona_id=persona_id,
-        query=query,
-        embedding_provider=embedding_provider,
-        limit=limit,
-    )
-    if retrieval.needs_rebuild:
-        raise HTTPException(
-            status_code=409,
-            detail="Rebuild retrieval before chatting with this provider.",
+    embedding_provider: EmbeddingProvider | None,
+) -> KnowledgeContext:
+    if embedding_provider is not None:
+        try:
+            vector_context = retrieve_vector_chat_context(
+                connection,
+                persona_id=persona_id,
+                query=query,
+                scope=knowledge_scope,
+                embedding_provider=embedding_provider,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid knowledge scope.") from exc
+        if vector_context.citations:
+            return vector_context
+    try:
+        retrieval = retrieve_knowledge_context(
+            connection,
+            persona_id=persona_id,
+            query=query,
+            scope=knowledge_scope,
+            limit=limit,
         )
-    return [
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid knowledge scope.") from exc
+    if not retrieval.citations:
+        return KnowledgeContext(
+            text="",
+            citations=[],
+            needs_rebuild=embedding_provider is not None,
+            embedding_model=None if embedding_provider is None else embedding_provider.model,
+            retrieval_mode="none",
+        )
+    citations = [
         {
-            "source_table": result.source_table,
-            "source_id": result.source_id,
-            "quote": result.content,
+            "source_table": citation["source_table"],
+            "source_id": citation["source_id"],
+            "title": citation.get("title"),
+            "quote": citation.get("quote"),
+            "scope": "personal" if citation.get("persona_id") == persona_id else "shared",
         }
-        for result in retrieval.results
+        for citation in retrieval.citations
     ]
+    return KnowledgeContext(
+        text=retrieval.text,
+        citations=citations,
+        needs_rebuild=embedding_provider is not None,
+        embedding_model=None if embedding_provider is None else embedding_provider.model,
+        retrieval_mode="fallback_sql",
+    )
+
+
+def _retrieval_metadata(context: KnowledgeContext) -> dict:
+    return {
+        "retrieval_mode": context.retrieval_mode,
+        "embedding_model": context.embedding_model,
+        "style_examples_used": sum(1 for citation in context.citations if citation.get("source_table") == "style_example"),
+        "knowledge_items_used": sum(
+            1 for citation in context.citations if citation.get("source_table") in {"wiki_claim", "wiki_entry"}
+        ),
+        "needs_rebuild": context.needs_rebuild,
+    }
 
 
 def _system_prompt(
@@ -214,21 +297,35 @@ def _system_prompt(
     *,
     context_mode: str,
 ) -> str:
+    persona_name = _persona_display_name(connection, persona_id)
     context_instruction = (
-        "Enhanced context mode is enabled: use the broader retrieved context and recent "
-        "conversation for better style continuity, but do not treat it as a full chat "
-        "history, do not impersonate the real person, and do not assert unsupported facts."
+        "增强上下文模式已启用：可以使用更多检索片段和最近对话来保持风格连续，但不要把它当作完整聊天记录。"
         if context_mode == "enhanced"
-        else "Privacy context mode is enabled: use only the limited retrieved snippets and recent conversation."
+        else "隐私优先模式已启用：只使用有限检索片段和最近对话。"
     )
     return (
-        "This is an AI simulation. Do not invent confirmed facts without "
-        "source context. Reduce persona imitation for privacy, illegal, "
-        "medical, or financial topics.\n"
+        "你是 PersonaForge 中的本地 AI 模拟对话系统。\n"
+        f"当前模拟对象：{persona_name}。\n"
+        "回答时要优先贴近该人物的已授权画像、语言习惯和风格样例；"
+        "不要自称 OpenAI、DeepSeek、语言模型或原生 AI 助手，除非用户明确询问系统边界。\n"
+        "如果用户询问模型身份，请说明这是 PersonaForge 的 AI 模拟对话，并保持所选人物的语气边界。\n"
+        "不得把没有来源的内容当作确定事实；涉及隐私、违法、医疗或金融风险时降低拟真程度并保持边界。\n"
         f"{context_instruction}\n"
         f"{_style_summary(connection, persona_id, citations)}\n"
         f"Source snippets:\n{_citation_snippets(citations)}"
     )
+
+
+def _persona_display_name(connection: sqlite3.Connection, persona_id: str | None) -> str:
+    if persona_id is None:
+        return "未选择人物"
+    row = connection.execute(
+        "select display_name, label from persona where id = ?",
+        (persona_id,),
+    ).fetchone()
+    if row is None:
+        return str(persona_id)
+    return str(row["display_name"] or row["label"] or persona_id)
 
 
 def _style_summary(
@@ -275,10 +372,36 @@ def _style_summary(
     refusals = _profile_list(profile.get("refusal_examples"))
     if refusals:
         lines.append("Refusal examples: " + " | ".join(refusals[:3]))
-    style_examples = _retrieved_style_examples(citations or [])
+    style_examples = [*_retrieved_style_examples(citations or []), *_style_examples(connection, persona_id)]
     if style_examples:
         lines.append("Retrieved style examples:\n" + "\n".join(style_examples[:5]))
     return "\n".join(lines)
+
+
+def _style_examples(connection: sqlite3.Connection, persona_id: str | None, *, limit: int = 5) -> list[str]:
+    if persona_id is None:
+        return []
+    rows = connection.execute(
+        """
+        select content
+        from style_example
+        where persona_id = ?
+        order by created_at desc, id desc
+        limit ?
+        """,
+        (persona_id, limit),
+    ).fetchall()
+    return [str(row["content"]).strip() for row in rows if str(row["content"]).strip()]
+
+
+def _style_examples_for_generation(
+    connection: sqlite3.Connection,
+    persona_id: str | None,
+    citations: list[dict],
+) -> list[dict]:
+    examples = [{"content": example} for example in _retrieved_style_examples(citations)]
+    examples.extend({"content": example} for example in _style_examples(connection, persona_id))
+    return examples[:5]
 
 
 def _profile_list(value: object) -> list[str]:

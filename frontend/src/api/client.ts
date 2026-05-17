@@ -41,8 +41,47 @@ export type ImportCommitResult = {
   inserted_messages: number;
   skipped_duplicates: number;
   status: "completed" | "failed";
+  style_status?: string | null;
+  style_examples_created?: number;
+  retrieval_indexed_count?: number | null;
+  retrieval_embedding_model?: string | null;
+  post_commit_warning?: string | null;
 };
-export type Citation = { source_table: string; source_id: string; title?: string; quote?: string };
+export type ImportJobStatus =
+  | "pending"
+  | "previewing"
+  | "preview_ready"
+  | "committing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+export type ImportJobView = {
+  job_id: string;
+  persona_id?: string | null;
+  source: string;
+  status: ImportJobStatus;
+  target_sender_id?: string | null;
+  message_count: number;
+  progress_current: number;
+  progress_total: number;
+  error_summary?: string | null;
+  preview?: ImportPreview | null;
+  created_at?: string;
+  updated_at?: string | null;
+};
+export type ImportJobCommitInput = {
+  persona_id: string;
+  target_sender_id: string;
+  authorization_note: string;
+};
+export type Citation = {
+  source_table: string;
+  source_id: string;
+  title?: string;
+  quote?: string;
+  scope?: "personal" | "shared" | "style";
+};
+export type KnowledgeScope = "personal" | "personal_shared";
 export type WikiSourceInput =
   | { source_type: "manual"; content: string; filename?: string | null }
   | { source_type: "markdown" | "txt" | "pdf"; file: File };
@@ -83,9 +122,78 @@ export type StyleProfile = {
 export type ChatAnswer = {
   answer: string;
   citations: Citation[];
-  model_metadata: { provider_type: ProviderType | "mock"; model?: string; response_id?: string };
+  model_metadata: {
+    provider_type: ProviderType | "mock";
+    model?: string;
+    response_id?: string;
+    retrieval_mode?: "vector" | "fallback_sql" | "none";
+    embedding_model?: string | null;
+    style_examples_used?: number;
+    knowledge_items_used?: number;
+    needs_rebuild?: boolean;
+  };
 };
 export type DeletionResult = { deleted: boolean; counts: Record<string, number> };
+export type PersonaView = {
+  id: string;
+  label: string;
+  display_name: string;
+  target_sender_id?: string | null;
+  alias_count: number;
+  message_count: number;
+  source_count: number;
+  created_at: string;
+  updated_at?: string | null;
+};
+export type PersonaAliasView = {
+  id: string;
+  alias_type: string;
+  alias_value: string;
+  source_label?: string | null;
+  created_at: string;
+};
+export type PersonaCreateInput = {
+  label: string;
+  display_name: string;
+  target_sender_id?: string;
+};
+export type PersonaUpdateInput = {
+  label?: string;
+  display_name?: string;
+};
+export type KnowledgeSourceView = {
+  id: string;
+  persona_id: string;
+  source_kind: string;
+  visibility: "private" | "shared";
+  filename?: string | null;
+  created_at: string;
+  claim_count: number;
+  linked_import_job_id?: string | null;
+};
+export type KnowledgeClaimView = {
+  id: string;
+  persona_id: string;
+  source_id?: string | null;
+  claim_type: string;
+  status: "pending" | "confirmed" | "rejected" | "conflict";
+  text: string;
+  evidence_quote?: string | null;
+};
+export type KnowledgeGraphPayload = {
+  nodes: Array<{ data: Record<string, unknown> }>;
+  edges: Array<{ data: Record<string, unknown> }>;
+  truncated: boolean;
+  counts: Record<string, number>;
+};
+export type KnowledgeSourceInput = {
+  persona_id: string;
+  source_kind: "manual" | "markdown" | "txt" | "pdf" | "chat_import";
+  visibility: "private" | "shared";
+  content?: string;
+  filename?: string | null;
+  linked_import_job_id?: string | null;
+};
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
 
@@ -146,6 +254,24 @@ export async function commitImport(input: ImportCommitInput): Promise<ImportComm
   return requestJson("/api/imports/commit", postJson(input));
 }
 
+export async function createImportJob(
+  sourceLabel: string,
+  payload: unknown
+): Promise<{ job_id: string }> {
+  return requestJson("/api/import-jobs", postJson({ source_label: sourceLabel, payload }));
+}
+
+export async function getImportJob(jobId: string): Promise<ImportJobView> {
+  return requestJson(`/api/import-jobs/${jobId}`);
+}
+
+export async function commitImportJob(
+  jobId: string,
+  input: ImportJobCommitInput
+): Promise<ImportCommitResult> {
+  return requestJson(`/api/import-jobs/${jobId}/commit`, postJson(input));
+}
+
 export async function uploadWikiSource(input: WikiSourceInput): Promise<{ source_id: string }> {
   if (input.source_type === "manual") {
     return requestJson("/api/wiki/sources", postJson(input));
@@ -183,28 +309,41 @@ export async function deleteWikiEntry(entryId: string): Promise<void> {
   await requestJson(`/api/wiki/entries/${entryId}`, { method: "DELETE" });
 }
 
-export async function rebuildStyle(): Promise<StyleProfile> {
-  return requestJson("/api/style/rebuild", { method: "POST" });
+export async function rebuildStyle(personaId?: string): Promise<StyleProfile> {
+  const suffix = personaId ? `?persona_id=${encodeURIComponent(personaId)}` : "";
+  return requestJson(`/api/style/rebuild${suffix}`, { method: "POST" });
 }
 
-export async function getStyleProfile(): Promise<StyleProfile | null> {
-  return requestJson("/api/style/profile");
+export async function getStyleProfile(personaId?: string): Promise<StyleProfile | null> {
+  const suffix = personaId ? `?persona_id=${encodeURIComponent(personaId)}` : "";
+  return requestJson(`/api/style/profile${suffix}`);
 }
 
-export async function rebuildRetrievalIndex(): Promise<{ indexed_count: number; embedding_model: string }> {
-  return requestJson("/api/retrieval/rebuild", { method: "POST" });
+export async function rebuildRetrievalIndex(
+  personaId?: string
+): Promise<{ indexed_count: number; embedding_model: string }> {
+  const suffix = personaId ? `?persona_id=${encodeURIComponent(personaId)}` : "";
+  return requestJson(`/api/retrieval/rebuild${suffix}`, { method: "POST" });
 }
 
-export async function getRetrievalStatus(): Promise<{
+export async function getRetrievalStatus(personaId?: string): Promise<{
   needs_rebuild: boolean;
   embedding_model?: string;
   message?: string;
 }> {
-  return requestJson("/api/retrieval/status");
+  const suffix = personaId ? `?persona_id=${encodeURIComponent(personaId)}` : "";
+  return requestJson(`/api/retrieval/status${suffix}`);
 }
 
-export async function createChatSession(title: string): Promise<{ session_id: string }> {
-  return requestJson("/api/chat/sessions", postJson({ title }));
+export async function createChatSession(
+  personaId: string,
+  title: string,
+  knowledgeScope: KnowledgeScope = "personal"
+): Promise<{ session_id: string; knowledge_scope: KnowledgeScope }> {
+  return requestJson(
+    "/api/chat/sessions",
+    postJson({ persona_id: personaId, title, knowledge_scope: knowledgeScope })
+  );
 }
 
 export type ChatContextMode = "privacy" | "enhanced";
@@ -212,6 +351,7 @@ export type ChatContextMode = "privacy" | "enhanced";
 export async function sendChatMessage(
   sessionId: string,
   content: string,
+  knowledgeScope: KnowledgeScope = "personal",
   contextMode: ChatContextMode = "privacy",
   retrievalLimit?: number,
   historyLimit?: number
@@ -220,6 +360,7 @@ export async function sendChatMessage(
     `/api/chat/sessions/${sessionId}/messages`,
     postJson({
       content,
+      knowledge_scope: knowledgeScope,
       context_mode: contextMode,
       retrieval_limit: retrievalLimit,
       history_limit: historyLimit
@@ -229,6 +370,74 @@ export async function sendChatMessage(
 
 export async function deletePersona(): Promise<DeletionResult> {
   return requestJson("/api/persona", { method: "DELETE" });
+}
+
+export async function listPersonas(): Promise<{ personas: PersonaView[] }> {
+  return requestJson("/api/personas");
+}
+
+export async function createPersona(input: PersonaCreateInput): Promise<{ persona_id: string }> {
+  return requestJson("/api/personas", postJson(input));
+}
+
+export async function updatePersona(
+  personaId: string,
+  input: PersonaUpdateInput
+): Promise<PersonaView> {
+  return requestJson(`/api/personas/${personaId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input)
+  });
+}
+
+export async function listPersonaAliases(personaId: string): Promise<{ aliases: PersonaAliasView[] }> {
+  return requestJson(`/api/personas/${personaId}/aliases`);
+}
+
+export async function deletePersonaById(personaId: string): Promise<DeletionResult> {
+  return requestJson(`/api/personas/${personaId}`, { method: "DELETE" });
+}
+
+export async function listKnowledgeSources(
+  personaId: string
+): Promise<{ sources: KnowledgeSourceView[] }> {
+  return requestJson(`/api/knowledge/sources?persona_id=${encodeURIComponent(personaId)}`);
+}
+
+export async function listKnowledgeClaims(
+  personaId: string
+): Promise<{ claims: KnowledgeClaimView[] }> {
+  return requestJson(`/api/knowledge/claims?persona_id=${encodeURIComponent(personaId)}`);
+}
+
+export async function getKnowledgeGraph(personaId: string): Promise<KnowledgeGraphPayload> {
+  return requestJson(`/api/knowledge/graph?persona_id=${encodeURIComponent(personaId)}&scope=personal`);
+}
+
+export async function createKnowledgeSource(
+  input: KnowledgeSourceInput
+): Promise<{ source_id: string }> {
+  return requestJson("/api/knowledge/sources", postJson(input));
+}
+
+export async function compileKnowledgeSource(
+  personaId: string,
+  sourceId: string
+): Promise<{ created_claim_count: number; skipped_duplicate_count: number }> {
+  return requestJson(
+    "/api/knowledge/compile",
+    postJson({ persona_id: personaId, source_id: sourceId })
+  );
+}
+
+export async function updateKnowledgeClaim(
+  claimId: string,
+  input: { persona_id: string; status: KnowledgeClaimView["status"] }
+): Promise<void> {
+  await requestJson(`/api/knowledge/claims/${claimId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input)
+  });
 }
 
 function postJson(body: unknown): RequestInit {

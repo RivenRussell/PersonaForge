@@ -4,20 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "personaforge"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.12"
 
 [tool.setuptools.packages.find]
 where = ["backend"]
 
-[tool.pytest.ini_options]
-pythonpath = ["backend"]
-testpaths = ["tests"]
-asyncio_mode = "auto"
-markers = [
-  "performance: performance smoke tests",
-]
-
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend"]
+asyncio_mode = "auto"
+markers = [
+  "performance: performance and large-data checks",
+  "security: privacy, redaction, deletion, and isolation checks",
+  "e2e: browser-level end-to-end checks"
+]

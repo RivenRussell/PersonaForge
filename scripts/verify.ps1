@@ -1,18 +1,14 @@
 $ErrorActionPreference = "Stop"
 
-$Python = "D:\Anaconda\envs\personaforge\python.exe"
-
-& $Python -m pytest -v
-& $Python -m pytest tests/security -v
-& $Python -m pytest tests/performance -v -m performance
+python -m pytest -v
 
 Push-Location frontend
 try {
-    npm.cmd run test
-    npm.cmd run typecheck
-    npm.cmd run build
-    npm.cmd run e2e
+  npm run test
+  npm run typecheck
+  npm run build
+  npm run e2e
 }
 finally {
-    Pop-Location
+  Pop-Location
 }

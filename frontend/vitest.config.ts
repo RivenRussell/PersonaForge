@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,9 +14,9 @@ export default defineConfig({
     }
   },
   test: {
-    exclude: ["e2e/**", "node_modules/**", "dist/**"],
     environment: "jsdom",
+    exclude: [...configDefaults.exclude, "e2e/**"],
     globals: true,
-    setupFiles: [path.resolve(dirname, "./src/test/setup.ts")]
+    setupFiles: "./src/test/setup.ts"
   }
 });

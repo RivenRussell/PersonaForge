@@ -1,29 +1,25 @@
 import { useState } from "react";
-import { Bot, Database, MessageSquare, Paintbrush, Settings2, ShieldAlert, Sparkles } from "lucide-react";
+import { Bot, MessageSquare, Settings2, Sparkles, Users } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 import { ChatPage } from "./pages/ChatPage";
-import { DeletePage } from "./pages/DeletePage";
-import { ImportPage } from "./pages/ImportPage";
-import { ProviderPage } from "./pages/ProviderPage";
-import { StylePage } from "./pages/StylePage";
-import { WikiPage } from "./pages/WikiPage";
+import { KnowledgePage } from "./pages/KnowledgePage";
+import { PersonaPage } from "./pages/PersonaPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
-const tabs = ["Provider", "Import", "Wiki", "Style", "Chat", "Delete"] as const;
+const tabs = ["聊天", "人物画像管理", "知识库管理", "设置"] as const;
 
 type Tab = (typeof tabs)[number];
 
 const tabIcons = {
-  Provider: Settings2,
-  Import: Database,
-  Wiki: Sparkles,
-  Style: Paintbrush,
-  Chat: MessageSquare,
-  Delete: ShieldAlert
+  聊天: MessageSquare,
+  人物画像管理: Users,
+  知识库管理: Sparkles,
+  设置: Settings2
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<Tab>("Provider");
+  const [activeTab, setActiveTab] = useState<Tab>("聊天");
 
   return (
     <main className="app-frame">
@@ -64,22 +60,10 @@ export default function App() {
 
       <section className="workspace" role="tabpanel">
         <div className="workspace-inner">
-          {activeTab === "Provider" ? <ProviderPage /> : null}
-          {activeTab === "Import" ? <ImportPage /> : null}
-          {activeTab === "Wiki" ? <WikiPage /> : null}
-          {activeTab === "Style" ? <StylePage /> : null}
-          {activeTab === "Chat" ? <ChatPage /> : null}
-          {activeTab === "Delete" ? <DeletePage /> : null}
-          {activeTab !== "Provider" &&
-          activeTab !== "Import" &&
-          activeTab !== "Wiki" &&
-          activeTab !== "Style" &&
-          activeTab !== "Chat" &&
-          activeTab !== "Delete" ? (
-            <div className="page">
-              <h1 className="page-title">{activeTab}</h1>
-            </div>
-          ) : null}
+          {activeTab === "聊天" ? <ChatPage /> : null}
+          {activeTab === "人物画像管理" ? <PersonaPage /> : null}
+          {activeTab === "知识库管理" ? <KnowledgePage /> : null}
+          {activeTab === "设置" ? <SettingsPage /> : null}
         </div>
       </section>
     </main>

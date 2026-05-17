@@ -17,6 +17,20 @@ def delete_persona_data(connection: sqlite3.Connection, *, persona_id: str) -> D
             (persona_id,),
         )
     ]
+    wiki_claim_ids = [
+        row["id"]
+        for row in connection.execute(
+            "select id from wiki_claim where persona_id = ?",
+            (persona_id,),
+        )
+    ]
+    wiki_entity_ids = [
+        row["id"]
+        for row in connection.execute(
+            "select id from wiki_entity where persona_id = ?",
+            (persona_id,),
+        )
+    ]
     wiki_entry_ids = [
         row["id"]
         for row in connection.execute(
@@ -48,7 +62,16 @@ def delete_persona_data(connection: sqlite3.Connection, *, persona_id: str) -> D
             "session_id",
             session_ids,
         )
+        counts["wiki_relation"] = _delete_relation_rows(
+            connection,
+            persona_id,
+            wiki_claim_ids,
+            wiki_entity_ids,
+        )
         for table in [
+            "persona_alias",
+            "wiki_entity",
+            "wiki_claim",
             "vector_index_item",
             "style_example",
             "style_profile",
@@ -64,6 +87,19 @@ def delete_persona_data(connection: sqlite3.Connection, *, persona_id: str) -> D
         counts["persona"] = cursor.rowcount
 
     return DeletionResult(deleted_persona_id=persona_id, counts=counts)
+
+
+def _delete_relation_rows(
+    connection: sqlite3.Connection,
+    persona_id: str,
+    wiki_claim_ids: list[str],
+    wiki_entity_ids: list[str],
+) -> int:
+    total = _delete_by_persona(connection, "wiki_relation", persona_id)
+    total += _delete_where_in(connection, "wiki_relation", "source_claim_id", wiki_claim_ids)
+    total += _delete_where_in(connection, "wiki_relation", "from_entity_id", wiki_entity_ids)
+    total += _delete_where_in(connection, "wiki_relation", "to_entity_id", wiki_entity_ids)
+    return total
 
 
 def _delete_join_rows(

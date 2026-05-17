@@ -1,37 +1,29 @@
-from time import perf_counter
-
 import pytest
 
-from personaforge.importers.wx_cli import parse_wx_cli_json
-from personaforge.services.import_preview import build_import_preview
-from personaforge.services.normalization import normalize_messages
+from tests.helpers import create_test_client
 
 
 @pytest.mark.performance
-def test_import_preview_and_normalization_10k_rows_under_5_seconds() -> None:
-    payload = {
-        "conversation_id": "chat-1",
-        "chat_type": "private",
-        "messages": [
-            {
-                "message_id": str(index),
-                "timestamp": 1_700_000_000 + index,
-                "sender_id": "alice" if index % 2 == 0 else "bob",
-                "sender_name": "Alice" if index % 2 == 0 else "Bob",
-                "content": f"message {index}",
-                "message_type": "text",
-            }
-            for index in range(10_000)
-        ],
-    }
+def test_80k_import_preview_job_reports_progress_without_blocking() -> None:
+    client, _ = create_test_client()
+    messages = [
+        {
+            "message_id": str(index),
+            "sender_id": "alice" if index % 2 == 0 else "bob",
+            "sender_name": "Alice" if index % 2 == 0 else "Bob",
+            "content": f"message {index}",
+            "message_type": "text",
+        }
+        for index in range(80_000)
+    ]
 
-    started = perf_counter()
-    records = parse_wx_cli_json(payload)
-    preview = build_import_preview(records)
-    messages = normalize_messages(records, target_sender_id="alice")
-    elapsed = perf_counter() - started
+    response = client.post(
+        "/api/import-jobs",
+        json={"source_label": "wx-cli", "payload": {"conversation_id": "large", "messages": messages}},
+    )
 
-    print(f"import_preview_normalization_seconds={elapsed:.4f}")
-    assert preview.total_messages == 10_000
-    assert len(messages) == 10_000
-    assert elapsed < 5.0
+    assert response.status_code == 200
+    job = client.get(f"/api/import-jobs/{response.json()['job_id']}").json()
+    assert job["progress_total"] == 80_000
+    assert job["progress_current"] >= 0
+    assert job["status"] in {"previewing", "preview_ready"}

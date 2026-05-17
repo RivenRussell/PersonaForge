@@ -24,19 +24,21 @@ class RetrievalStatusResponse(BaseModel):
 
 @router.post("/rebuild")
 def rebuild_retrieval_route(
+    persona_id: str | None = None,
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> VectorRebuildResult:
-    persona_id = _get_single_persona_id(connection)
+    resolved_persona_id = _get_single_persona_id(connection, persona_id)
     provider = _get_active_embedding_provider(connection)
-    return rebuild_vector_index(connection, persona_id=persona_id, embedding_provider=provider)
+    return rebuild_vector_index(connection, persona_id=resolved_persona_id, embedding_provider=provider)
 
 
 @router.get("/status")
 def retrieval_status_route(
+    persona_id: str | None = None,
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> RetrievalStatusResponse:
     try:
-        persona_id = _get_single_persona_id(connection)
+        resolved_persona_id = _get_single_persona_id(connection, persona_id)
         provider = _get_active_embedding_provider(connection)
     except HTTPException as exc:
         if exc.status_code == 409:
@@ -49,11 +51,11 @@ def retrieval_status_route(
         where persona_id = ? and deleted_at is null
         limit 1
         """,
-        (persona_id,),
+        (resolved_persona_id,),
     ).fetchone()
     if row is None:
         return RetrievalStatusResponse(needs_rebuild=True, embedding_model=provider.model)
-    if _has_missing_index_sources(connection, persona_id):
+    if _has_missing_index_sources(connection, resolved_persona_id):
         return RetrievalStatusResponse(
             needs_rebuild=True,
             embedding_model=row["embedding_model"],
@@ -65,11 +67,21 @@ def retrieval_status_route(
     )
 
 
-def _get_single_persona_id(connection: sqlite3.Connection) -> str:
-    row = connection.execute("select id from persona order by created_at limit 1").fetchone()
-    if row is None:
+def _get_single_persona_id(connection: sqlite3.Connection, persona_id: str | None) -> str:
+    if persona_id is not None:
+        row = connection.execute("select id from persona where id = ?", (persona_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Persona not found.")
+        return str(row["id"])
+
+    rows = connection.execute(
+        "select id from persona order by created_at, id limit 2"
+    ).fetchall()
+    if not rows:
         raise HTTPException(status_code=409, detail="Import a persona before rebuilding retrieval.")
-    return str(row["id"])
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="存在多个人物画像，请提供 persona_id。")
+    return str(rows[0]["id"])
 
 
 def _get_active_embedding_provider(connection: sqlite3.Connection) -> EmbeddingProvider:
@@ -110,6 +122,21 @@ def _has_missing_index_sources(connection: sqlite3.Connection, persona_id: str) 
         (persona_id,),
     ).fetchone()
     if missing_wiki is not None:
+        return True
+    missing_claim = connection.execute(
+        """
+        select 1
+        from vector_index_item v
+        left join wiki_claim c on c.id = v.source_id
+        where v.persona_id = ?
+          and v.deleted_at is null
+          and v.source_table = 'wiki_claim'
+          and c.id is null
+        limit 1
+        """,
+        (persona_id,),
+    ).fetchone()
+    if missing_claim is not None:
         return True
     missing_style = connection.execute(
         """

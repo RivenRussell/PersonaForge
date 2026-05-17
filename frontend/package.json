@@ -1,14 +1,15 @@
 {
   "scripts": {
     "dev": "vite",
-    "build": "vite build --configLoader runner",
-    "e2e": "node scripts/run-e2e.mjs",
-    "visual-review": "node scripts/visual-review.mjs",
+    "build": "npm exec vite -- build",
     "typecheck": "tsc --noEmit",
-    "test": "set TMP=.tmp&& set TEMP=.tmp&& vitest run",
-    "test:watch": "set TMP=.tmp&& set TEMP=.tmp&& vitest"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test"
   },
   "dependencies": {
+    "@types/cytoscape": "^3.31.0",
+    "cytoscape": "^3.33.3",
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",

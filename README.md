@@ -23,11 +23,10 @@ PersonaForge 是一个本地优先、授权前提下的人物对话项目。
 
 ## 仓库内容
 
-本仓库包含可公开发布的源码、测试和文档：
+本仓库包含可公开发布的源码和文档：
 
 - `backend/personaforge/**`
 - `frontend/src/**`
-- `tests/**`
 - `docs/**`
 - `scripts/**`
 - `environment.yml`
@@ -43,10 +42,6 @@ PersonaForge 是一个本地优先、授权前提下的人物对话项目。
 - `frontend/dist/`
 - `frontend/.tmp/`
 - `frontend/.vite-cache/`
-- `frontend/test-results/`
-- `frontend/playwright-report/`
-- `docs/release/real-data-acceptance.md`
-- `scripts/real-data-smoke.ps1`
 
 ## 环境准备
 
@@ -223,28 +218,14 @@ Delete 页面提供人物数据删除闭环，覆盖：
 
 ## 测试
 
-后端测试：
+旧版测试文件已经清理。V2 测试体系将按照 `docs/superpowers/plans/2026-05-14-personaforge-v2-knowledge-compiler-plan.md` 逐步重建。
 
-```powershell
-python -m pytest -v
-python -m pytest tests/security -v
-python -m pytest tests/performance -v -m performance
-```
-
-前端测试：
+当前可运行的基础检查：
 
 ```powershell
 cd frontend
-npm run test
 npm run typecheck
 npm run build
-npm run e2e
-```
-
-Windows 下也可以直接运行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
 
 ## 安全与隐私

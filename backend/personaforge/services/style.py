@@ -6,6 +6,7 @@ import sqlite3
 from uuid import uuid4
 
 from personaforge.schemas.style import StyleProfileResult
+from personaforge.services.style_context import build_contextual_style_examples
 
 
 def rebuild_style_profile(
@@ -26,6 +27,7 @@ def rebuild_style_profile(
     connection.execute("delete from style_example where persona_id = ?", (persona_id,))
 
     if len(rows) < min_messages:
+        build_contextual_style_examples(connection, persona_id=persona_id)
         result = StyleProfileResult(status="insufficient_data", message_count=len(rows))
         _replace_profile(connection, persona_id, result)
         connection.commit()
@@ -37,6 +39,7 @@ def rebuild_style_profile(
         if (content := _clean_style_content(str(row["content"])))
     ]
     if len(style_rows) < min_messages:
+        build_contextual_style_examples(connection, persona_id=persona_id)
         result = StyleProfileResult(status="insufficient_data", message_count=len(style_rows))
         _replace_profile(connection, persona_id, result)
         connection.commit()
@@ -61,22 +64,7 @@ def rebuild_style_profile(
         refusal_examples=refusal_examples,
     )
     _replace_profile(connection, persona_id, result)
-    now = datetime.now(tz=UTC).isoformat()
-    for row, content in style_rows[:20]:
-        connection.execute(
-            """
-            insert into style_example(id, persona_id, message_id, content, metadata_json, created_at)
-            values(?, ?, ?, ?, ?, ?)
-            """,
-            (
-                f"style_example_{uuid4().hex}",
-                persona_id,
-                row["message_id"],
-                content,
-                json.dumps({"source_message_id": row["id"]}, separators=(",", ":")),
-                now,
-            ),
-        )
+    build_contextual_style_examples(connection, persona_id=persona_id)
     connection.commit()
     return result
 
